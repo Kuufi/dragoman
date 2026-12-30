@@ -1,7 +1,7 @@
 # Contributing
 
 Bug reports, hardware reports, fixes and pull requests for any other switch are all welcome. Most backends are starting points
-for somebody with the hardware to finish: the README's table says what each has run on.
+for somebody with the hardware to finish: each guide says what it has run on.
 This page is what a change needs to be merged.
 
 ## Setting up
@@ -75,7 +75,7 @@ they are what the protocol docs record.
 | `tools/` | `decode-pcap.py` (decode captured inform traffic, secrets removed), `lab-tests.py` and `lab-shots.js` (tests against a lab controller), `lab-stack.py` (the simulated stack against a throwaway controller), `sanitize-replies.py` (scrub recorded controller replies into fixtures), `env-table.py` (the settings table in `docs/deploy.md`) |
 | `tests/` | unit tests, the replay harness `replay.py` with recorded controller sequences in `fixtures/replay/` (`docs/testing.md`) |
 | `docs/` | a guide for each switch, and `deploy.md` (running the container), `protocol.md` (what UniFi and the agent say to each other), `backends.md` (adding a backend), `accesspoint.md` (showing an access point), `seed.md` (the first push), `testing.md` |
-| `examples/` | `one-switch.yaml` (the README's quick start), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
+| `examples/` | `one-switch.yaml` (setting up by hand, `docs/deploy.md`), `compose.yaml` (two Catalysts) with their settings files, and a settings file for each other backend |
 | `unraid/`, `ca_profile.xml` | the template for Unraid's Community Applications and its icon; the publisher file it wants in the root (`docs/unraid.md`) |
 | `.github/workflows/ci.yml` | unit tests, the image (amd64, arm64) and the on-switch agent's tests and builds (MIPS, ARM) on every push; a `v*.*.*` tag publishes the image and attaches the on-switch binaries to the release |
 | `.github/workflows/lab-stack.yml` | `tools/lab-stack.py` on a GitHub runner, started by hand (`docs/testing.md`, "Stack test") |
@@ -131,8 +131,8 @@ at the top. These exist and need somebody with the hardware:
   clients? Then come ideas for how VLAN-aware bridges, bonds and virtual ports should look in UniFi.
 - **A Catalyst from its own Guest Shell** (`docs/guestshell.md`) is an experiment that has run on no switch: the output of
   `dragoman-guestshell -probe` from a 3650 or 3850 is the first thing it needs.
-- **Unmanaged switches with an ESP32** (`docs/esp32.md`) is an experiment on one TL-SG108. The chip's ID and a copy of its settings memory from other cheap switches
-  come first, then reports from days of use with real devices.
+- **Unmanaged switches with an ESP32** (`docs/esp32.md`) works on one TL-SG108, in daily use. The chip's ID and a copy of its settings memory from other cheap switches
+  come first, then reports from other TL-SG108s.
 - **OpenWrt switches** (`docs/switch.md`): the on-switch agent reads the ports and features of any switch with a DSA driver,
   and has run on one Realtek RTL9302D only. The output of `dragoman-switch -probe` from any other is the first thing it
   needs; then what each feature really does there.
