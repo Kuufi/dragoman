@@ -1,7 +1,8 @@
 """HTTP client and pure parsers/planners for RTLPlayground switches (RTL8372/RTL8373).
 
-Speaks RTLPlayground's native JSON endpoints (/information.json, /ports.json, /traffic.json, /vlanlist.json,
-/vlan.json?vid=N, /l2.json?idx=N, /poe.json), POST /login (pwd=<password>) and POST /cmd (plain-text CLI command).
+Speaks RTLPlayground's native JSON endpoints (/information.json, /ports.json, /traffic.json, /counters.json?port=N,
+/vlanlist.json, /vlan.json?vid=N, /l2.json?idx=N, /poe.json, /lldp.json), POST /login (pwd=<password>) and POST /cmd
+(plain-text CLI command).
 Pure functions handle parsing and command planning so tests run without a switch.
 """
 
@@ -120,11 +121,28 @@ def ports_up(traffic_json):
     return {int(t["port"]) for t in traffic_json or [] if "port" in t and str(t.get("link") or "DOWN").upper() != "DOWN"}
 
 
-def parse_port_table(ports_json, traffic_json, l2_entries=None):
-    """Build UniFi port_table rows from /ports.json, /traffic.json, and optional /l2.json entries.
+def parse_port_counters(counters_json):
+    """The two 64-bit octet counters from /counters.json?port=N.
 
-    Uses polled.row() so counters the switch does not report (e.g. rx_bytes/tx_bytes) are omitted rather than
-    fabricated as 0.
+    Counter 0 is ifInOctets (rx_bytes) and 1 is ifOutOctets (tx_bytes) of the RTL8372/RTL8373 port MIB.
+    """
+    if not isinstance(counters_json, list) or len(counters_json) < 2:
+        return {}
+    out = {}
+    for name, pos in (("rx_bytes", 0), ("tx_bytes", 1)):
+        value = _parse_int(counters_json[pos], None)
+        if value is not None:
+            out[name] = value
+    return out
+
+
+def parse_port_table(ports_json, traffic_json, l2_entries=None, counters_json=None):
+    """Build UniFi port_table rows from /ports.json, /traffic.json, optional /l2.json entries and
+    /counters.json?port=N values.
+
+    Uses polled.row() so counters the switch does not report are omitted rather than fabricated as 0.
+    counters_json maps a physical port number to its /counters.json list; without it rx_bytes/tx_bytes
+    are left out.
     """
     traffic_by_port = {int(t["port"]): t for t in (traffic_json or []) if "port" in t}
     macs_by_port = {}
@@ -148,12 +166,13 @@ def parse_port_table(ports_json, traffic_json, l2_entries=None):
         enabled = True if is_sfp else raw_enabled
         name = portcfg.clean_name(pinfo.get("name")) or (f"SFP+ {idx}" if is_sfp else f"Port {idx}")
         macs = macs_by_port.get(idx, [])
-        counters = {
+        counters = parse_port_counters((counters_json or {}).get(idx))
+        counters.update({
             "rx_packets": _parse_int(tinfo.get("rxG")),
             "tx_packets": _parse_int(tinfo.get("txG")),
             "rx_errors": _parse_int(tinfo.get("rxB")),
             "tx_errors": _parse_int(tinfo.get("txB")),
-        }
+        })
         extra = {}
         if not macs:
             extra["mac_table_count"] = _parse_int(tinfo.get("macs"))
@@ -533,6 +552,9 @@ class Client:
 
     def poe(self):
         return self.get_json("/poe.json")
+
+    def counters(self, port):
+        return self.get_json(f"/counters.json?port={int(port)}")
 
     def l2_all(self):
         entries = []

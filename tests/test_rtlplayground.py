@@ -77,6 +77,17 @@ SAMPLE_L2_PAGE2 = [
 ]
 
 
+def _counters(rx, tx):
+    """A /counters.json?port=N list: MIB 0 = ifInOctets (rx bytes), 1 = ifOutOctets (tx bytes)."""
+    return [f"0x{rx:x}", f"0x{tx:x}"] + ["0x0"] * 53
+
+
+SAMPLE_COUNTERS = {
+    1: _counters(0x1000, 0x2000), 2: _counters(0x100, 0x200), 3: _counters(0, 0),
+    4: _counters(0, 0), 5: _counters(0, 0), 6: _counters(0x100000000, 0x200000000),
+}
+
+
 class _MockState:
     def __init__(self):
         self.password = "secret"
@@ -89,6 +100,7 @@ class _MockState:
             20: {"untagged_members": [], "tagged_members": [6], "name": "cam", "pvid": []},
         }
         self.poe = json.loads(json.dumps(SAMPLE_POE))
+        self.counters = {int(k): list(v) for k, v in SAMPLE_COUNTERS.items()}
         self.require_auth = True
         self.deaf_to = None     # a command it answers OK and does not carry out, once
         self.cut_on = None      # a command after which it closes every connection without an answer
@@ -139,6 +151,13 @@ def _make_handler(state):
                 self._send_json(SAMPLE_TRAFFIC)
             elif parsed.path == "/poe.json":
                 self._send_json(state.poe)
+            elif parsed.path == "/counters.json":
+                if state.counters is None:
+                    self.send_response(404)
+                    self.end_headers()
+                else:
+                    port = int(qs.get("port", ["0"])[0])
+                    self._send_json(state.counters.get(port, []))
             elif parsed.path == "/vlanlist.json":
                 self._send_json({
                     "mgmt": state.mgmt_vlan,
@@ -269,6 +288,16 @@ class TestRtlPlaygroundParsers(unittest.TestCase):
         self.assertEqual(rows[5]["sfp_vendor"], "FS")
         self.assertEqual(rows[5]["sfp_temperature"], "42.5")
         self.assertEqual(rows[5]["mac_table"], [{"mac": "aa:bb:cc:dd:ee:02", "vlan": 20}])
+
+    def test_port_counters(self):
+        self.assertEqual(client_mod.parse_port_counters(["0x100000000", "0x200000000"]),
+                         {"rx_bytes": 0x100000000, "tx_bytes": 0x200000000})
+        self.assertEqual(client_mod.parse_port_counters(["0x0", "0x0"]), {"rx_bytes": 0, "tx_bytes": 0})
+        for bad in (None, [], ["0x1"], {"rx": 1}):
+            self.assertEqual(client_mod.parse_port_counters(bad), {})
+        rows = client_mod.parse_port_table(SAMPLE_PORTS, SAMPLE_TRAFFIC, None, SAMPLE_COUNTERS)
+        self.assertEqual((rows[0]["rx_bytes"], rows[0]["tx_bytes"]), (0x1000, 0x2000))
+        self.assertEqual((rows[5]["rx_bytes"], rows[5]["tx_bytes"]), (0x100000000, 0x200000000))
 
     def test_system_and_env(self):
         sys_info = client_mod.parse_system_info(SAMPLE_INFO)
@@ -676,6 +705,8 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
         rows, sys_info, _, env = b.read_state()
         self.assertEqual(len(rows), 6)
+        self.assertEqual((rows[0]["rx_bytes"], rows[0]["tx_bytes"]), (0x1000, 0x2000))
+        self.assertEqual((rows[5]["rx_bytes"], rows[5]["tx_bytes"]), (0x100000000, 0x200000000))
         self.assertEqual(sys_info["hostname"], "poe-sw-52")
         self.assertEqual(env["general_temperature"], 44)
         self.assertEqual(rows[0]["mac_table_count"], 1)
@@ -736,6 +767,33 @@ class TestRtlPlaygroundHttpIntegration(unittest.TestCase):
         rows = {r["port_idx"]: r for r in b.table()}
         self.assertEqual([m["mac"] for m in rows[6]["mac_table"]], ["aa:bb:cc:dd:ee:02"])
         self.assertEqual((b.lldp()[0]["chassis_id"], b.lldp()[0]["port_id"]), ("AA:BB:CC:DD:EE:02", ""))
+
+    def test_counters_unavailable_does_not_break_reading(self):
+        self.state.counters = None      # /counters.json answers 404 (firmware without it)
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+            b.tick()
+            b._read_t = 0            # force a second read: the 404 is logged only once
+            b.tick()
+        lines = [line for line in said.output if "/counters.json unavailable" in line]
+        self.assertEqual(len(lines), 1)
+        rows = b.table()
+        self.assertEqual(len(rows), 6)
+        self.assertNotIn("rx_bytes", rows[0])
+        self.assertNotIn("tx_bytes", rows[0])
+        self.assertEqual(rows[0]["rx_packets"], 0x200)
+
+    def test_counters_timeout_does_not_break_reading(self):
+        b = rtlplayground.RtlPlaygroundBackend(self.tmp.name, mac="02:00:00:00:00:01")
+        with mock.patch.object(b.client, "counters", side_effect=TimeoutError("timed out")) as counters:
+            with self.assertLogs("dragoman.rtlplayground", "INFO") as said:
+                rows, sys_info, _, _ = b.read_state()
+        self.assertEqual(counters.call_count, 1)        # stops at the first port that times out
+        self.assertIn("/counters.json unavailable", "\n".join(said.output))
+        self.assertEqual(len(rows), 6)
+        self.assertNotIn("rx_bytes", rows[0])
+        self.assertNotIn("tx_bytes", rows[0])
+        self.assertEqual(rows[0]["rx_packets"], 0x200)
 
     def test_wrong_password_backs_off(self):
         c = client_mod.Client("127.0.0.1", port=self.port, password="wrong")

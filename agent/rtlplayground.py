@@ -18,7 +18,7 @@ import rtlplayground_client as client_mod
 
 log = logging.getLogger("dragoman.rtlplayground")
 
-READ_EVERY = 30
+READ_EVERY = 10   # seconds: below the 15 between informs, so every inform has fresh counters for the rates
 CONFIRM = 20   # seconds a sent config has to read back
 UNDO_TRIES = 3
 
@@ -55,6 +55,7 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self.client = client_mod.Client(host, port=port, password=password)
         self._poe_status = {}
         self._poe_budget = 0
+        self._counters_error = None  # the /counters.json failure already logged
         self._live = None            # read_config()'s last answer
         self._members = {}           # and the real members of its VLANs
         self._sent = {}              # {VLAN: members} that push() or its undo wrote, while it reads them back
@@ -90,6 +91,24 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         self._poe_budget = budget
         return poe_json
 
+    def _read_counters(self, ports):
+        """The /counters.json?port=N lists by physical port; empty when the firmware does not have it."""
+        out = {}
+        for p in ports or []:
+            try:
+                port = int(p["port"])
+                out[port] = self.client.counters(port)
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                # A timeout or dropped connection is an OSError too: leave the byte counters out and keep reading
+                # the rest of the switch. Log the same failure once, not on every 30 s read (e.g. older firmware
+                # without /counters.json answers 404 every time).
+                if str(exc) != self._counters_error:
+                    self._counters_error = str(exc)
+                    log.info("rtlplayground: /counters.json unavailable (%s); leaving byte counters out", exc)
+                return {}
+        self._counters_error = None
+        return out
+
     def _asked_poe(self, notes):
         """{port: power on or off} as the controller's config has it. A port it says nothing about is left out."""
         kv = client_mod.parse_system_cfg_kv(self._cfg)
@@ -106,9 +125,10 @@ class RtlPlaygroundBackend(polled.PolledBackend):
         ports = self.client.ports()
         traffic = self.client.traffic()
         l2 = self.client.l2_all()
+        counters = self._read_counters(ports)
         self._read_poe()
         self._sfp_ports = frozenset(int(p["port"]) for p in (ports or []) if p.get("isSFP"))
-        rows = client_mod.parse_port_table(ports, traffic, l2)
+        rows = client_mod.parse_port_table(ports, traffic, l2, counters)
         self._found([r["port_idx"] for r in rows])
         system = client_mod.parse_system_info(info)
         if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", system.get("mac", "")):

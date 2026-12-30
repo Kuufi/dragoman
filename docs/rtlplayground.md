@@ -42,7 +42,8 @@ on another port, name that port in `RTLP_PROTECT`, e.g. `RTLP_PROTECT=3,5-7`.
 ## What it reads
 
 - `/information.json`: uptime, hostname, firmware/PCB version, chip temperature
-- `/ports.json` + `/traffic.json`: link state, speed, copper admin enable, SFP+ presence (`sfp_found`) and DDM info, packet/error counters (byte counters are omitted, not faked as `0`)
+- `/ports.json` + `/traffic.json`: link state, speed, copper admin enable, SFP+ presence (`sfp_found`) and DDM info, packet/error counters
+- `/counters.json?port=N`: 64-bit received/transmitted byte counters (MIB counters 0 and 1, `rx_bytes`/`tx_bytes`), which give the controller port traffic rates (`rx_bytes-r`/`tx_bytes-r`/`bytes-r`). The switch is read every 10 s, below the 15 s between informs, so each inform carries fresh counters; the controller computes its rates from the change between informs, and repeated counters would show 0 then double. When the endpoint is unavailable or fails/times out, the failure is logged once and the byte counters are omitted, not faked as `0`
 - `/l2.json`: MAC table entries per port/VLAN using unprefixed hex `idx` pagination
 - `/vlanlist.json` + `/vlan.json?vid=N`: VLANs and active management VLAN (`mgmt`)
 - `/poe.json`: per-port admin state, delivery state, class, voltage (`v2 / 2`), current (mA), and computed wattage
@@ -101,6 +102,7 @@ placed from its own LLDP.
   with `RTLP_APPLY=1`, read back each time. Then, with ports 4 to 8 in `RTLP_PROTECT`, port 1 was moved to a new VLAN 100 (untagged) and
   back; the other ports kept their VLANs, and the switch ended as it began. Then port 1 got VLAN 100 untagged
   and VLAN 101 tagged, and went back, again with nothing left behind. That last test, and the one with the factory MAC, ran on a build of
-  dragoman and of the firmware with changes that are not in a release. No PoE (this model has none), no SFP+ module and no port with a link was changed.
+  dragoman and of the firmware with changes that are not in a release. The byte counters from
+  `/counters.json` were read too: with a reading every 10 s, the rates in UniFi matched the switch's own counters. No PoE (this model has none), no SFP+ module and no port with a link was changed.
 - **Not yet proven on real hardware:** changing a port that has a link, port names and PoE with `RTLP_APPLY=1`, and putting the old settings back after a failed
   change.
